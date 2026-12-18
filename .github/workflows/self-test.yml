@@ -1,0 +1,19 @@
+name: Self-Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/latex-release.yml
+    with:
+      working_directory: tests
+      root_file: sample.tex
+      publish_release: false

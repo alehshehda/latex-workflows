@@ -1,0 +1,52 @@
+name: Deploy PDF to GitHub Pages
+
+on:
+  workflow_call:
+    inputs:
+      pdf_name:
+        description: "Compiled PDF filename inside the 'compiled-pdf' artifact"
+        type: string
+        required: true
+      pages_lang:
+        description: "HTML lang attribute for the redirect page"
+        type: string
+        required: false
+        default: "pl"
+
+permissions:
+  pages: write
+  id-token: write
+
+jobs:
+  deploy_pages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Download compiled PDF artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: compiled-pdf
+
+      - name: Prepare GitHub Pages site
+        env:
+          PDF_NAME: ${{ inputs.pdf_name }}
+          PAGES_LANG: ${{ inputs.pages_lang }}
+        run: |
+          test -s "$PDF_NAME"
+          mkdir -p _site
+          cp "$PDF_NAME" _site/
+          title="${PDF_NAME%.pdf} - PDF"
+          printf '<!DOCTYPE html>\n<html lang="%s">\n<head>\n  <meta charset="utf-8">\n  <meta http-equiv="refresh" content="0; url=%s">\n  <title>%s</title>\n</head>\n<body>\n  <p>Redirecting to <a href="%s">%s</a>...</p>\n</body>\n</html>\n' \
+            "$PAGES_LANG" "$PDF_NAME" "$title" "$PDF_NAME" "$PDF_NAME" > _site/index.html
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

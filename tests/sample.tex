@@ -1,0 +1,22 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[polish]{babel}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+
+\begin{document}
+\section*{Test kompilacji}
+Zażółć gęślą jaźń.
+
+\begin{tikzpicture}
+  \draw (0,0) -- (2,0) node[midway,above] {test};
+\end{tikzpicture}
+
+\begin{tikzpicture}
+  \begin{axis}[width=6cm,height=4cm]
+    \addplot coordinates {(0,0) (1,1) (2,4)};
+  \end{axis}
+\end{tikzpicture}
+\end{document}

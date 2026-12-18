@@ -1,0 +1,147 @@
+name: LaTeX Build and Release
+
+on:
+  workflow_call:
+    inputs:
+      pdf_name:
+        description: "Output PDF filename (defaults to <repo>.pdf)"
+        type: string
+        required: false
+        default: ""
+      root_file:
+        description: "Root LaTeX file relative to working_directory"
+        type: string
+        required: false
+        default: "main.tex"
+      working_directory:
+        description: "Directory containing root_file"
+        type: string
+        required: false
+        default: "."
+      latex_args:
+        description: "Arguments passed to latexmk"
+        type: string
+        required: false
+        default: "-pdf -bibtex -interaction=nonstopmode -halt-on-error"
+      os:
+        description: "TeX Live container base OS ('alpine' or 'debian')"
+        type: string
+        required: false
+        default: "alpine"
+      publish_release:
+        description: "Update the 'latest' GitHub Release on default branch pushes"
+        type: boolean
+        required: false
+        default: true
+    outputs:
+      pdf_name:
+        description: "Resolved output PDF filename"
+        value: ${{ jobs.build_latex.outputs.pdf_name }}
+      should_publish:
+        description: "Whether release/pages publishing should proceed"
+        value: ${{ jobs.build_latex.outputs.should_publish }}
+
+permissions:
+  contents: read
+
+jobs:
+  build_latex:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      pdf_name: ${{ steps.meta.outputs.pdf_name }}
+      should_publish: ${{ steps.meta.outputs.should_publish }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Resolve metadata and publish flag
+        id: meta
+        env:
+          INPUT_PDF_NAME: ${{ inputs.pdf_name }}
+          INPUT_ROOT_FILE: ${{ inputs.root_file }}
+          INPUT_WORKING_DIR: ${{ inputs.working_directory }}
+          REPO_NAME: ${{ github.event.repository.name }}
+          PUBLISH_RELEASE: ${{ inputs.publish_release }}
+          EVENT_NAME: ${{ github.event_name }}
+          GIT_REF: ${{ github.ref }}
+        run: |
+          pdf_name="${INPUT_PDF_NAME:-${REPO_NAME}.pdf}"
+          base_root="${INPUT_ROOT_FILE%.tex}"
+          if [ "$INPUT_WORKING_DIR" = "." ] || [ -z "$INPUT_WORKING_DIR" ]; then
+            compiled_path="${base_root}.pdf"
+          else
+            compiled_path="${INPUT_WORKING_DIR%/}/${base_root}.pdf"
+          fi
+
+          should_publish="false"
+          if [ "$PUBLISH_RELEASE" = "true" ] && [ "$EVENT_NAME" != "pull_request" ] && { [ "$GIT_REF" = "refs/heads/main" ] || [ "$GIT_REF" = "refs/heads/master" ]; }; then
+            should_publish="true"
+          fi
+
+          printf 'pdf_name=%s\n' "$pdf_name" >> "$GITHUB_OUTPUT"
+          printf 'compiled_path=%s\n' "$compiled_path" >> "$GITHUB_OUTPUT"
+          printf 'should_publish=%s\n' "$should_publish" >> "$GITHUB_OUTPUT"
+
+      - name: Compile LaTeX document
+        uses: xu-cheng/latex-action@v4
+        with:
+          working_directory: ${{ inputs.working_directory }}
+          root_file: ${{ inputs.root_file }}
+          args: ${{ inputs.latex_args }}
+          os: ${{ inputs.os }}
+
+      - name: Move and verify PDF
+        env:
+          COMPILED_PATH: ${{ steps.meta.outputs.compiled_path }}
+          PDF_NAME: ${{ steps.meta.outputs.pdf_name }}
+        run: |
+          test -s "$COMPILED_PATH"
+          if [ "$COMPILED_PATH" != "$PDF_NAME" ]; then
+            mv "$COMPILED_PATH" "$PDF_NAME"
+          fi
+          test -s "$PDF_NAME"
+
+      - name: Upload compiled PDF artifact
+        if: steps.meta.outputs.should_publish == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: compiled-pdf
+          path: ${{ steps.meta.outputs.pdf_name }}
+          retention-days: 1
+
+  release:
+    needs: build_latex
+    if: needs.build_latex.outputs.should_publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download compiled PDF artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: compiled-pdf
+
+      - name: Create or update latest release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PDF_NAME: ${{ needs.build_latex.outputs.pdf_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          short_sha="${SHA:0:7}"
+          notes=$(printf 'Automated LaTeX build from commit `%s`.' "$short_sha")
+
+          if gh release view latest --repo "$REPO" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$REPO/git/refs/tags/latest" -f sha="$SHA" -F force=true >/dev/null
+            while IFS= read -r asset; do
+              [ -n "$asset" ] && gh release delete-asset latest "$asset" --yes --repo "$REPO"
+            done < <(gh release view latest --repo "$REPO" --json assets --jq --arg pdf "$PDF_NAME" '.assets[].name | select(endswith(".pdf") and . != $pdf)')
+            gh release upload latest "$PDF_NAME" --clobber --repo "$REPO"
+            gh release edit latest --title "Latest Compiled PDF" --notes "$notes" --repo "$REPO"
+          else
+            gh release create latest "$PDF_NAME" --target "$SHA" --title "Latest Compiled PDF" --notes "$notes" --repo "$REPO"
+          fi
