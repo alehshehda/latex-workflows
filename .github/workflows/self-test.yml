@@ -12,6 +12,8 @@ permissions:
 
 jobs:
   test:
+    permissions:
+      contents: write
     uses: ./.github/workflows/latex-release.yml
     with:
       working_directory: tests
