@@ -3,15 +3,28 @@ name: Self-Test
 on:
   push:
     branches: [main]
+    paths:
+      - '.github/workflows/latex-release.yml'
+      - '.github/workflows/self-test.yml'
+      - 'tests/**'
   pull_request:
     branches: [main]
+    paths:
+      - '.github/workflows/latex-release.yml'
+      - '.github/workflows/self-test.yml'
+      - 'tests/**'
   workflow_dispatch:
 
-permissions:
-  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
 
 jobs:
   test:
+    # GitHub statically requires caller grant for any write scope declared in the callee;
+    # at runtime build_latex gets only contents: read and release is skipped (publish_release: false).
     permissions:
       contents: write
     uses: ./.github/workflows/latex-release.yml

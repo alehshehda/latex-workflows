@@ -13,20 +13,24 @@ on:
         required: false
         default: "pl"
 
-permissions:
-  pages: write
-  id-token: write
+permissions: {}
 
 jobs:
   deploy_pages:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Download compiled PDF artifact
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: compiled-pdf
 
@@ -35,18 +39,27 @@ jobs:
           PDF_NAME: ${{ inputs.pdf_name }}
           PAGES_LANG: ${{ inputs.pages_lang }}
         run: |
+          if [[ ! "$PDF_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*\.pdf$ ]] || [[ "$PDF_NAME" == *..* ]]; then
+            printf 'Error: invalid PDF_NAME: %s\n' "$PDF_NAME" >&2
+            exit 1
+          fi
+          if [[ ! "$PAGES_LANG" =~ ^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$ ]]; then
+            printf 'Error: invalid PAGES_LANG: %s\n' "$PAGES_LANG" >&2
+            exit 1
+          fi
+
           test -s "$PDF_NAME"
           mkdir -p _site
-          cp "$PDF_NAME" _site/
+          cp -- "$PDF_NAME" _site/
           title="${PDF_NAME%.pdf} - PDF"
           printf '<!DOCTYPE html>\n<html lang="%s">\n<head>\n  <meta charset="utf-8">\n  <meta http-equiv="refresh" content="0; url=%s">\n  <title>%s</title>\n</head>\n<body>\n  <p>Redirecting to <a href="%s">%s</a>...</p>\n</body>\n</html>\n' \
             "$PAGES_LANG" "$PDF_NAME" "$title" "$PDF_NAME" "$PDF_NAME" > _site/index.html
 
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v5
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: _site
 
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
